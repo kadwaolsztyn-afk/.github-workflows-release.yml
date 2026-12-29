@@ -30,7 +30,7 @@
       {
         "provider": "github",
         "owner": "kadwaolsztyn-afk",
-        "repo": "Moto-kartoteka.",
+        "repo": ".github-workflows-release.yml",
         "releaseType": "release"
       }
     ],

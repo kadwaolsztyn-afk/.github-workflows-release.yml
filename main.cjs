@@ -590,7 +590,7 @@ function runCheckForUpdates(silent = false) {
   }
 
   const repoOwner = "kadwaolsztyn-afk";
-  const repoName = "Moto-kartoteka.";
+  const repoName = ".github-workflows-release.yml";
   const currentVersion = getCurrentAppVersion();
   
   fetch(`https://api.github.com/repos/${repoOwner}/${repoName}/releases/latest`, {
@@ -657,7 +657,7 @@ function runCheckForUpdates(silent = false) {
 async function downloadAndInstallDirectly(downloadUrl, version, fileName) {
   try {
     const repoOwner = "kadwaolsztyn-afk";
-    const repoName = "Moto-kartoteka.";
+    const repoName = ".github-workflows-release.yml";
 
     if (!downloadUrl) {
       try {

@@ -626,7 +626,7 @@ export default function App() {
         window.open(downloadUrl, '_blank');
       }
     } else {
-      window.open(`https://github.com/kadwaolsztyn-afk/Moto-kartoteka./releases/tag/v${version}`, '_blank');
+      window.open(`https://github.com/kadwaolsztyn-afk/.github-workflows-release.yml/releases/tag/v${version}`, '_blank');
     }
 
     setDownloadSpeed('Pobieranie w przeglądarce');

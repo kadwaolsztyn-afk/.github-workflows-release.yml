@@ -552,7 +552,7 @@ Zwróć wynik jako poprawny obiekt JSON o schemacie:
   app.get("/api/check-program-update", async (req, res) => {
     try {
       const repoOwner = "kadwaolsztyn-afk";
-      const repoName = "Moto-kartoteka."; // Obsługa standardowej nazwy repozytorium z kropką
+      const repoName = ".github-workflows-release.yml";
       const currentVersion = getCurrentAppVersion();
       
       // Wywołujemy oficjalne API GitHuba po najnowsze stabilne wydanie (release)
