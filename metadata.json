@@ -1,0 +1,6 @@
+{
+  "name": "Program Warsztatowy",
+  "description": "Program warsztatowy z historią napraw, wyszukiwarką pojazdów po numerze VIN, magazynem części i czarną listą klientów.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

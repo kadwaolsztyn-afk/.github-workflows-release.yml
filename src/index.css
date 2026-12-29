@@ -1,0 +1,122 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* Custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(156, 163, 175, 0.3);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(156, 163, 175, 0.5);
+}
+
+/* Screen-only styling for the printing area (rendered off-screen so img tags pre-decode bitmap buffers before print snapshot) */
+@media screen {
+  #print-area {
+    position: absolute !important;
+    left: -9999px !important;
+    top: -9999px !important;
+    width: 1px !important;
+    height: 1px !important;
+    overflow: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+}
+
+/* Print styles */
+@media print {
+  /* Hide the entire React application container mounted in #root */
+  #root, .no-print, header, nav, footer {
+    display: none !important;
+    visibility: hidden !important;
+    height: 0 !important;
+    overflow: hidden !important;
+  }
+
+  /* Reset layout so they expand naturally and drop any dark backgrounds or flex constraints during printing */
+  html, body {
+    background: white !important;
+    background-color: white !important;
+    color: black !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  /* Display the print-area cleanly with native browser backgrounds and text colors */
+  #print-area {
+    display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    height: auto !important;
+    background: white !important;
+    background-color: white !important;
+    color: black !important;
+    padding: 10px !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  #print-area * {
+    visibility: visible !important;
+  }
+
+  /* Ensure colors and custom logos are printed nicely */
+  #print-area img {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+    max-height: 60px !important;
+    max-width: 220px !important;
+    object-fit: contain !important;
+    display: inline-block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+}
+
+/* Globalne ustawienie koloru tekstu dla pól formularzy, aby zapobiec dziedziczeniu jasnej czcionki (text-slate-100) z głównej powłoki aplikacji */
+input, select, textarea {
+  color: #0f172a; /* Domyślny ciemny szary (slate-900) dla pełnej czytelności na białych/jasnych tłach formularzy */
+}
+
+/* Zapobieganie nadpisywaniu pól oznaczonych celowo jako text-white (np. czarne wyszukiwarki) */
+input.text-white, textarea.text-white, select.text-white,
+.text-white input, .text-white textarea, .text-white select {
+  color: #ffffff !important;
+}
+
+@keyframes fadeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.15s ease-out forwards;
+  will-change: opacity, transform;
+  transform: translateZ(0);
+}

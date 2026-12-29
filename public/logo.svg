@@ -1,0 +1,123 @@
+<svg width="512" height="512" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Deep, premium navy-black slate gradient for shield background -->
+    <linearGradient id="shieldGrad" x1="100" y1="10" x2="100" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#030712" />
+    </linearGradient>
+
+    <!-- High-visibility golden orange gradient for outer border -->
+    <linearGradient id="borderGrad" x1="100" y1="10" x2="100" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbbf24" /> <!-- Bright Gold -->
+      <stop offset="50%" stop-color="#f97316" /> <!-- Vibrant Orange -->
+      <stop offset="100%" stop-color="#dc2626" /> <!-- Deep Red-Orange -->
+    </linearGradient>
+
+    <!-- Glowing cyber cyan-blue gradient for car body -->
+    <linearGradient id="blueGlow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8" /> <!-- Neon Sky Blue -->
+      <stop offset="100%" stop-color="#0284c7" /> <!-- Cyber Blue -->
+    </linearGradient>
+
+    <!-- Solid warm amber-gold gradient for wrench and rims -->
+    <linearGradient id="goldGlow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#fcd34d" />
+      <stop offset="100%" stop-color="#ea580c" />
+    </linearGradient>
+
+    <radialGradient id="centerGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ea580c" stop-opacity="0.3" />
+      <stop offset="100%" stop-color="#ea580c" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <!-- Background soft glow -->
+  <circle cx="100" cy="100" r="90" fill="url(#centerGlow)" />
+
+  <!-- 1. OUTER BOLD HEX SHIELD -->
+  <path
+    d="M 100 10 L 180 50 L 180 150 L 100 190 L 20 150 L 20 50 Z"
+    fill="url(#shieldGrad)"
+    stroke="url(#borderGrad)"
+    stroke-width="8"
+    stroke-linejoin="round"
+  />
+
+  <!-- Inner thin border highlight -->
+  <path
+    d="M 100 18 L 172 54 L 172 146 L 100 182 L 28 146 L 28 54 Z"
+    stroke="#1e293b"
+    stroke-width="2"
+    fill="none"
+    stroke-linejoin="round"
+    opacity="0.6"
+  />
+
+  <!-- 2. GLOWING INDEX ARC AT THE TOP -->
+  <path
+    d="M 50 48 A 65 65 0 0 1 150 48"
+    stroke="url(#borderGrad)"
+    stroke-width="5"
+    stroke-dasharray="3 6"
+    stroke-linecap="round"
+    fill="none"
+    opacity="0.85"
+  />
+
+  <!-- 3. BOLD COMBINATION WRENCH (IN BACKGROUND) -->
+  <g>
+    <!-- Wrench Shaft -->
+    <line x1="65" y1="135" x2="135" y2="65" stroke="url(#goldGlow)" stroke-width="18" stroke-linecap="round" />
+    <line x1="72" y1="128" x2="128" y2="72" stroke="#080c14" stroke-width="5" stroke-linecap="round" />
+    
+    <!-- Wrench Open-End Head -->
+    <circle cx="135" cy="65" r="22" fill="url(#goldGlow)" />
+    <rect x="124" y="33" width="22" height="32" fill="#080c14" transform="rotate(-45 135 65)" rx="2" />
+    
+    <!-- Wrench Ring-End Head -->
+    <circle cx="65" cy="135" r="20" fill="url(#goldGlow)" />
+    <circle cx="65" cy="135" r="11" fill="#080c14" />
+  </g>
+
+  <!-- 4. SOLID CAR SILHOUETTE (IN FOREGROUND) -->
+  <!-- Background Mask to hide the wrench shaft underneath the car -->
+  <path
+    d="M 28 115 C 28 115, 38 92, 53 90 C 63 88, 73 88, 80 82 C 88 75, 100 64, 116 64 C 132 64, 140 75, 148 82 C 156 88, 166 92, 172 115 Z"
+    fill="#080c14"
+    stroke="#080c14"
+    stroke-width="12"
+    stroke-linejoin="round"
+  />
+
+  <!-- Ground Line -->
+  <line x1="22" y1="124" x2="178" y2="124" stroke="url(#blueGlow)" stroke-width="6" stroke-linecap="round" />
+
+  <!-- Car Body Fill -->
+  <path
+    d="M 28 115 C 28 115, 38 92, 53 90 C 63 88, 73 88, 80 82 C 88 75, 100 64, 116 64 C 132 64, 140 75, 148 82 C 156 88, 166 92, 172 115 Z"
+    fill="url(#blueGlow)"
+    stroke="url(#blueGlow)"
+    stroke-width="2"
+    stroke-linejoin="round"
+  />
+
+  <!-- Car Windows (Cutout in dark background) -->
+  <path
+    d="M 84 82 C 92 79, 104 79, 114 81 C 120 82, 126 87, 130 92 C 118 93, 101 93, 84 93 Z"
+    fill="#080c14"
+    stroke="url(#blueGlow)"
+    stroke-width="1.5"
+  />
+  <line x1="106" y1="80" x2="106" y2="93" stroke="url(#blueGlow)" stroke-width="1.5" />
+
+  <!-- Wheels - Bold Rims and Tires -->
+  <!-- Back Wheel -->
+  <circle cx="62" cy="115" r="18" fill="#080c14" />
+  <circle cx="62" cy="115" r="13" fill="#080c14" stroke="url(#goldGlow)" stroke-width="4.5" />
+  <circle cx="62" cy="115" r="4.5" fill="#ffffff" />
+
+  <!-- Front Wheel -->
+  <circle cx="138" cy="115" r="18" fill="#080c14" />
+  <circle cx="138" cy="115" r="13" fill="#080c14" stroke="url(#goldGlow)" stroke-width="4.5" />
+  <circle cx="138" cy="115" r="4.5" fill="#ffffff" />
+</svg>
