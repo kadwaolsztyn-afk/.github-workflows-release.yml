@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "26.12.25",
+  "version": "26.12.26",
   "description": "Profesjonalny program warsztatowy z bazą pojazdów, historią napraw, magazynem części i czarną listą klientów.",
   "author": "Fhu KaDWA <kadwaolsztyn@gmail.com>",
   "type": "module",
@@ -20,7 +20,7 @@
     "productName": "Moto-Kartoteka",
     "copyright": "Copyright © 2026 Fhu KaDWA",
     "extraMetadata": {
-      "version": "26.12.25",
+      "version": "26.12.26",
       "description": "Profesjonalny program warsztatowy z bazą pojazdów, historią napraw, magazynem części i czarną listą klientów.",
       "author": "Fhu KaDWA <kadwaolsztyn@gmail.com>"
     },

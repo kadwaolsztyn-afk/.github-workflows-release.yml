@@ -310,13 +310,13 @@ export default function App() {
   // Program Update State (GitHub Integration)
   const [appVersion, setAppVersion] = useState(() => {
     if (typeof window !== 'undefined' && window.electronAPI?.getAppVersion) {
-      return '26.12.25';
+      return '26.12.26';
     }
     const saved = localStorage.getItem('moto_app_version');
     const cleanedSaved = cleanVersionString(saved || '');
-    if (!cleanedSaved || isVersionNewerGlobal('26.12.25', cleanedSaved)) {
-      localStorage.setItem('moto_app_version', '26.12.25');
-      return '26.12.25';
+    if (!cleanedSaved || isVersionNewerGlobal('26.12.26', cleanedSaved)) {
+      localStorage.setItem('moto_app_version', '26.12.26');
+      return '26.12.26';
     }
     return cleanedSaved;
   });

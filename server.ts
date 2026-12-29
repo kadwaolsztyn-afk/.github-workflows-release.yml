@@ -522,7 +522,7 @@ Zwróć wynik jako poprawny obiekt JSON o schemacie:
     } catch (err) {
       console.error("Error reading package.json version:", err);
     }
-    return "26.12.25";
+    return "26.12.26";
   }
 
   function isVersionNewer(latest: string, current: string): boolean {
