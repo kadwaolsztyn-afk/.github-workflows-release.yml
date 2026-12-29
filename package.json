@@ -25,6 +25,9 @@
       "author": "Fhu KaDWA <kadwaolsztyn@gmail.com>"
     },
     "icon": "build/icon.ico",
+    "directories": {
+      "output": "release-out"
+    },
     "artifactName": "${productName} Setup ${version}.${ext}",
     "publish": [
       {

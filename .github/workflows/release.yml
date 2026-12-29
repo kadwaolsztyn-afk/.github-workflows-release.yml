@@ -27,13 +27,13 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Check if release already exists
+      - name: Check if release with EXE already exists
         id: check_release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh release view "${{ steps.pkg.outputs.tag }}" >/dev/null 2>&1; then
+          if gh release view "${{ steps.pkg.outputs.tag }}" --json assets -q '.assets[].name' 2>/dev/null | grep -qi '\.exe$'; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -57,18 +57,48 @@ jobs:
         shell: bash
         run: npm run build
 
-      - name: Build EXE and publish GitHub Release
+      - name: Build Windows EXE installer
         if: steps.check_release.outputs.exists == 'false' || github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npx electron-builder --win --publish always
+          OWNER="${GITHUB_REPOSITORY%/*}"
+          REPO="${GITHUB_REPOSITORY#*/}"
+          npx electron-builder --win --publish always \
+            -c.directories.output=release-out \
+            -c.publish.provider=github \
+            -c.publish.owner="$OWNER" \
+            -c.publish.repo="$REPO" \
+            -c.publish.releaseType=release
 
-      - name: Ensure release is published as Latest (not draft)
+      - name: Publish GitHub Release with EXE assets
         if: steps.check_release.outputs.exists == 'false' || github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release edit "${{ steps.pkg.outputs.tag }}" --draft=false --latest || true
+          TAG="${{ steps.pkg.outputs.tag }}"
+          VER="${{ steps.pkg.outputs.version }}"
+          shopt -s nullglob
+          FILES=(release-out/*.exe release-out/*.yml release-out/*.blockmap)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No EXE installer files generated in release-out/"
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+            gh release edit "$TAG" --draft=false --latest
+          else
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "Moto-Kartoteka v$VER" \
+              --notes "Automatyczne wydanie wersji $VER (instalator Windows EXE)" \
+              --latest
+          fi
+
+      - name: Upload EXE as Workflow Artifact
+        if: steps.check_release.outputs.exists == 'false' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Moto-Kartoteka-Setup-${{ steps.pkg.outputs.version }}
+          path: release-out/*.exe
