@@ -302,9 +302,9 @@ export default function App() {
   const [appVersion, setAppVersion] = useState(() => {
     const saved = localStorage.getItem('moto_app_version');
     const cleanedSaved = cleanVersionString(saved || '');
-    if (!cleanedSaved || isVersionNewerGlobal('26.12.24', cleanedSaved)) {
-      localStorage.setItem('moto_app_version', '26.12.24');
-      return '26.12.24';
+    if (!cleanedSaved || isVersionNewerGlobal('26.12.25', cleanedSaved)) {
+      localStorage.setItem('moto_app_version', '26.12.25');
+      return '26.12.25';
     }
     return cleanedSaved;
   });
