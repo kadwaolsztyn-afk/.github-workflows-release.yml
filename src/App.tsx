@@ -33,7 +33,16 @@ declare global {
       getBackupPath: () => Promise<string>;
       saveBackup: (data: any) => Promise<{ success: boolean; path?: string; error?: string }>;
       selectAndReadBackup: () => Promise<{ success: boolean; data?: any; path?: string; error?: string; canceled?: boolean }>;
-      checkForUpdates?: () => Promise<void>;
+      getAppVersion?: () => Promise<string>;
+      checkForUpdates?: (options?: { silent?: boolean }) => Promise<{
+        success: boolean;
+        currentVersion?: string;
+        latestVersion?: string;
+        isNewAvailable?: boolean;
+        changelog?: string[];
+        files?: any[];
+        error?: string;
+      }>;
       startDownloadUpdate?: (updateInfo?: any) => Promise<void>;
       sendEmail?: (data: { subject: string; body?: string; clientFields?: Record<string, string>; smtpConfig?: any; toEmail?: string }) => Promise<{ success: boolean; message?: string; error?: string; provider?: string }>;
       onUpdateStatus?: (callback: (data: any) => void) => () => void;
@@ -300,6 +309,9 @@ export default function App() {
 
   // Program Update State (GitHub Integration)
   const [appVersion, setAppVersion] = useState(() => {
+    if (typeof window !== 'undefined' && window.electronAPI?.getAppVersion) {
+      return '26.12.25';
+    }
     const saved = localStorage.getItem('moto_app_version');
     const cleanedSaved = cleanVersionString(saved || '');
     if (!cleanedSaved || isVersionNewerGlobal('26.12.25', cleanedSaved)) {
@@ -308,6 +320,18 @@ export default function App() {
     }
     return cleanedSaved;
   });
+
+  useEffect(() => {
+    if (window.electronAPI?.getAppVersion) {
+      window.electronAPI.getAppVersion().then((ver) => {
+        const cleaned = cleanVersionString(ver || '');
+        if (cleaned) {
+          setAppVersion(cleaned);
+          localStorage.setItem('moto_app_version', cleaned);
+        }
+      }).catch(() => {});
+    }
+  }, []);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const [autoUpdateNotice, setAutoUpdateNotice] = useState<{ version: string; releaseNotes?: string[] } | null>(null);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
@@ -461,14 +485,28 @@ export default function App() {
   useEffect(() => {
     if (window.electronAPI?.onUpdateStatus) {
       const unsubscribe = window.electronAPI.onUpdateStatus((data: any) => {
+        const effectiveCurrent = cleanVersionString(data.currentVersion || '') || appVersion;
+        if (data.currentVersion) {
+          const cleanedCurrent = cleanVersionString(data.currentVersion);
+          if (cleanedCurrent && cleanedCurrent !== appVersion) {
+            setAppVersion(cleanedCurrent);
+            localStorage.setItem('moto_app_version', cleanedCurrent);
+          }
+        }
         if (data.version) setLatestVer(data.version);
         if (data.changelog) setUpdateChangelog(data.changelog);
-        if (data.files && Array.isArray(data.files) && data.files.length > 0) setUpdateFiles(data.files);
+        if (data.files && Array.isArray(data.files) && data.files.length > 0) {
+          setUpdateFiles(data.files.map((f: any) => ({
+            ...f,
+            progress: f.progress ?? 0,
+            status: f.status ?? 'pending'
+          })));
+        }
 
         if (data.step) {
-          if (data.step === 'ready' && data.version && !isVersionNewerGlobal(data.version, appVersion)) {
+          if (data.step === 'ready' && data.version && !isVersionNewerGlobal(data.version, effectiveCurrent)) {
             setUpdateStep('success');
-            addUpdateLog(`SYSTEM: Posiadasz najnowszą wersję oprogramowania (${appVersion}). Brak nowych wydań.`);
+            addUpdateLog(`SYSTEM: Posiadasz najnowszą wersję oprogramowania (${effectiveCurrent}). Brak nowych wydań.`);
           } else {
             setUpdateStep(data.step);
           }
@@ -477,67 +515,95 @@ export default function App() {
         if (data.progress !== undefined) {
           setUpdateFiles(prev => {
             if (prev.length === 0 && data.version) {
-              return [{ name: `Moto-Kartoteka Setup ${data.version}.exe`, size: 'Zależna od wersji', category: 'Aplikacja (EXE)', progress: data.progress, status: data.progress === 100 ? 'completed' : 'downloading' }];
+              return [{ name: `Moto-Kartoteka-Setup-${data.version}.exe`, size: 'Zależna od wersji', category: 'Aplikacja (EXE)', progress: data.progress, status: data.progress === 100 ? 'completed' : 'downloading' }];
             }
             return prev.map(f => ({ ...f, progress: data.progress, status: data.progress === 100 ? 'completed' : 'downloading' }));
           });
         }
         if (data.speed) setDownloadSpeed(data.speed);
 
-        if (data.isNewAvailable && data.version && isVersionNewerGlobal(data.version, appVersion)) {
+        if (data.isNewAvailable && data.version && isVersionNewerGlobal(data.version, effectiveCurrent)) {
           setAutoUpdateNotice({
             version: data.version,
             releaseNotes: data.changelog
           });
-        } else if (data.version && !isVersionNewerGlobal(data.version, appVersion)) {
+        } else if (data.version && !isVersionNewerGlobal(data.version, effectiveCurrent)) {
           setAutoUpdateNotice(null);
-        }
-        
-        // Zapisz nową wersję lokalnie po zakończeniu sukcesem (tylko jeśli nowa wersja jest wyższa)
-        if (data.step === 'success' && data.version && isVersionNewerGlobal(data.version, appVersion)) {
-          localStorage.setItem('moto_app_version', data.version);
-          setAppVersion(data.version);
-          setAutoUpdateNotice(null);
-          showToast(`Oprogramowanie zostało zaktualizowane do wersji ${data.version}!`, 'success');
         }
       });
       return () => unsubscribe();
     }
   }, [appVersion]);
 
-  // Ciche, automatyczne sprawdzanie aktualizacji w tle po uruchomieniu programu
+  // Ciche, automatyczne sprawdzanie aktualizacji w tle po uruchomieniu programu oraz okresowo co 30 min
   useEffect(() => {
+    let isMounted = true;
+
     const checkSilently = async () => {
+      if (!isMounted) return;
       if (window.electronAPI?.checkForUpdates) {
-        window.electronAPI.checkForUpdates();
-        return;
-      }
-      try {
-        const res = await fetch('/api/check-program-update');
-        if (res.ok) {
-          const data = await res.json();
-          if (data.latestVersion && isVersionNewerGlobal(data.latestVersion, appVersion)) {
+        try {
+          const result = await window.electronAPI.checkForUpdates({ silent: true });
+          if (!isMounted || !result) return;
+          const currentVer = cleanVersionString(result.currentVersion || '') || appVersion;
+          if (result.latestVersion && isVersionNewerGlobal(result.latestVersion, currentVer)) {
             setAutoUpdateNotice({
-              version: data.latestVersion,
-              releaseNotes: data.changelog
+              version: result.latestVersion,
+              releaseNotes: result.changelog
             });
-            setLatestVer(data.latestVersion);
-            setUpdateChangelog(data.changelog || []);
-            if (data.files) {
-              setUpdateFiles(data.files.map((f: any) => ({ ...f, progress: 0, status: 'pending' as const })));
+            setLatestVer(result.latestVersion);
+            setUpdateChangelog(result.changelog || []);
+            if (result.files) {
+              setUpdateFiles(result.files.map((f: any) => ({ ...f, progress: 0, status: 'pending' as const })));
             }
           }
+        } catch {
+          // Ciche przechwycenie błędu
         }
-      } catch (err) {
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/check-program-update', { cache: 'no-store' });
+        if (!res.ok || !isMounted) return;
+        const data = await res.json();
+        if (!data.success) return;
+        const currentVer = cleanVersionString(data.currentVersion || '') || appVersion;
+        if (data.latestVersion && isVersionNewerGlobal(data.latestVersion, currentVer)) {
+          setAutoUpdateNotice({
+            version: data.latestVersion,
+            releaseNotes: data.changelog
+          });
+          setLatestVer(data.latestVersion);
+          setUpdateChangelog(data.changelog || []);
+          if (data.files) {
+            setUpdateFiles(data.files.map((f: any) => ({ ...f, progress: 0, status: 'pending' as const })));
+          }
+        }
+      } catch {
         // Ciche przechwycenie błędu
       }
     };
 
-    const timer = setTimeout(() => {
+    const initialTimer = setTimeout(() => {
       checkSilently();
-    }, 2500);
+    }, 2000);
 
-    return () => clearTimeout(timer);
+    const periodicTimer = setInterval(() => {
+      checkSilently();
+    }, 30 * 60 * 1000);
+
+    const handleOnline = () => {
+      checkSilently();
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      isMounted = false;
+      clearTimeout(initialTimer);
+      clearInterval(periodicTimer);
+      window.removeEventListener('online', handleOnline);
+    };
   }, [appVersion]);
 
   const checkProgramUpdate = async () => {
@@ -546,25 +612,57 @@ export default function App() {
     setUpdateLogs([]);
     
     addUpdateLog('SYSTEM: Inicjalizacja menedżera aktualizacji oprogramowania Moto-Kartoteka...');
-    await new Promise(r => setTimeout(r, 400));
+    await new Promise(r => setTimeout(r, 300));
 
     if (window.electronAPI?.checkForUpdates) {
       addUpdateLog('SYSTEM: Wykryto środowisko desktopowe Electron. Sprawdzanie wydań GitHub...');
-      window.electronAPI.checkForUpdates();
+      try {
+        const result = await Promise.race([
+          window.electronAPI.checkForUpdates({ silent: false }),
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Przekroczono czas oczekiwania na odpowiedź GitHub (15s).')), 15000))
+        ]);
+        if (result && result.success) {
+          const currentVer = cleanVersionString(result.currentVersion || '') || appVersion;
+          const serverVer = result.latestVersion || currentVer;
+          setLatestVer(serverVer);
+          setUpdateChangelog(result.changelog || []);
+          if (result.files) {
+            setUpdateFiles(result.files.map((f: any) => ({ ...f, progress: 0, status: 'pending' as const })));
+          }
+          if (isVersionNewerGlobal(serverVer, currentVer)) {
+            setAutoUpdateNotice({ version: serverVer, releaseNotes: result.changelog });
+            setUpdateStep('ready');
+          } else {
+            setAutoUpdateNotice(null);
+            setUpdateStep('success');
+          }
+        } else if (result && !result.success) {
+          addUpdateLog(`ERROR: ${result.error || 'Błąd połączenia z serwerem aktualizacji GitHub.'}`);
+          setUpdateStep('failed');
+        }
+      } catch (err: any) {
+        addUpdateLog(`ERROR: ${err?.message || 'Nie udało się pobrać informacji o aktualizacjach z GitHub.'}`);
+        setUpdateStep('failed');
+      }
       return;
     }
     
     addUpdateLog('NETWORK: Nawiązywanie bezpiecznego szyfrowanego połączenia SSL z serwerem...');
-    await new Promise(r => setTimeout(r, 400));
+    await new Promise(r => setTimeout(r, 300));
 
     addUpdateLog('NETWORK: Odpytywanie głównego repozytorium GitHub...');
-    await new Promise(r => setTimeout(r, 500));
+    await new Promise(r => setTimeout(r, 300));
 
     try {
-      const res = await fetch('/api/check-program-update');
-      if (res.ok) {
-        const data = await res.json();
-        const serverVersion = data.latestVersion || data.version || appVersion;
+      const res = await fetch('/api/check-program-update', { cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.success !== false) {
+        const currentVer = cleanVersionString(data.currentVersion || '') || appVersion;
+        if (currentVer && currentVer !== appVersion) {
+          setAppVersion(currentVer);
+          localStorage.setItem('moto_app_version', currentVer);
+        }
+        const serverVersion = data.latestVersion || data.version || currentVer;
         setLatestVer(serverVersion);
         setUpdateChangelog(data.changelog || []);
         
@@ -575,23 +673,28 @@ export default function App() {
         }));
         setUpdateFiles(preparedFiles);
         
-        const isNewAvailable = isVersionNewerGlobal(serverVersion, appVersion);
+        const isNewAvailable = isVersionNewerGlobal(serverVersion, currentVer);
 
         if (isNewAvailable) {
           addUpdateLog(`NETWORK: Autoryzacja pomyślna. Wykryto nową wersję na serwerze: ${serverVersion}`);
-          addUpdateLog(`SYSTEM: Twój bieżący pakiet kompilacji: ${appVersion}`);
+          addUpdateLog(`SYSTEM: Twój bieżący pakiet kompilacji: ${currentVer}`);
           addUpdateLog(`SYSTEM: Do pobrania wytypowano ${preparedFiles.length || 1} plików aktualizacyjnych.`);
           addUpdateLog(`SYSTEM: Gotowy do rozpoczęcia pobierania i instalacji aktualizacji.`);
+          setAutoUpdateNotice({
+            version: serverVersion,
+            releaseNotes: data.changelog || []
+          });
           setUpdateStep('ready');
         } else {
-          addUpdateLog(`SYSTEM: Posiadasz najnowszą wersję oprogramowania (${appVersion}). Brak nowych wydań.`);
+          addUpdateLog(`SYSTEM: Posiadasz najnowszą wersję oprogramowania (${currentVer}). Brak nowych wydań.`);
+          setAutoUpdateNotice(null);
           setUpdateStep('success');
         }
       } else {
-        throw new Error('Błąd serwera');
+        throw new Error(data?.error || `Błąd serwera (HTTP ${res.status})`);
       }
-    } catch (err) {
-      addUpdateLog('ERROR: Brak odpowiedzi z serwera dystrybucji (sprawdź połączenie z siecią).');
+    } catch (err: any) {
+      addUpdateLog(`ERROR: ${err?.message || 'Brak odpowiedzi z serwera dystrybucji (sprawdź połączenie z siecią).'}`);
       setUpdateStep('failed');
     }
   };
@@ -1957,12 +2060,19 @@ export default function App() {
               <button
                 id="btn-app-update-trigger"
                 onClick={checkProgramUpdate}
-                className="flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-slate-900 hover:bg-slate-800 text-amber-500 hover:text-amber-400 border border-slate-800 hover:border-amber-500/30 rounded-lg text-xs font-semibold transition-all cursor-pointer animate-fade-in shadow-xs group shrink-0 text-[10px] sm:text-xs"
-                title="Sprawdź dostępność nowej wersji programu"
+                className={`flex items-center gap-1 px-1.5 sm:px-2 py-1 bg-slate-900 hover:bg-slate-800 ${autoUpdateNotice ? 'text-amber-400 border-amber-500/50' : 'text-amber-500 border-slate-800'} hover:text-amber-400 border hover:border-amber-500/30 rounded-lg text-xs font-semibold transition-all cursor-pointer animate-fade-in shadow-xs group shrink-0 text-[10px] sm:text-xs`}
+                title={autoUpdateNotice ? `Dostępna nowa wersja v${autoUpdateNotice.version} — kliknij, aby zaktualizować` : 'Sprawdź dostępność nowej wersji programu'}
               >
                 <Cpu className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-500 group-hover:scale-110 transition-transform duration-300" />
                 <span>Aktualizacja</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
+                {autoUpdateNotice ? (
+                  <span className="flex items-center gap-1 px-1 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-black">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
+                    NOWA
+                  </span>
+                ) : (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500/70" />
+                )}
               </button>
 
               {/* Feedback / Suggestions & Help Desk Button */}

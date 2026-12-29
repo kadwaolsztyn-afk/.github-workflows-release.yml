@@ -3,22 +3,9 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
-let autoUpdater = null;
-let hasAutoUpdater = false;
 let mainWindow;
 let isQuitting = false;
-
-try {
-  const updater = require('electron-updater');
-  autoUpdater = updater.autoUpdater;
-  if (autoUpdater) {
-    autoUpdater.autoDownload = true;
-    autoUpdater.logger = console;
-    hasAutoUpdater = true;
-  }
-} catch (err) {
-  console.warn('Wstrzymano autoUpdater (brak modułu electron-updater):', err.message);
-}
+let activeUpdateCheckPromise = null;
 
 function createWindow() {
   let windowState = { width: 1280, height: 800, isMaximized: true };
@@ -134,13 +121,6 @@ function createWindow() {
 
   // Remove the default browser menu bar for a clean, professional application look
   win.setMenu(null);
-
-  // Automatyczne ciche sprawdzanie aktualizacji po załadowaniu okna
-  win.webContents.on('did-finish-load', () => {
-    setTimeout(() => {
-      runCheckForUpdates(true);
-    }, 3000);
-  });
 }
 
 // IPC Handlers for window controls (minimize, maximize, close)
@@ -579,78 +559,329 @@ function isVersionNewer(latest, current) {
   return false;
 }
 
-function runCheckForUpdates(silent = false) {
-  console.log(`Sprawdzanie aktualizacji (tryb cichy: ${silent})...`);
-  
-  if (mainWindow && !silent) {
-    mainWindow.webContents.send('update-status', { 
-      step: 'checking', 
-      log: 'SYSTEM: Sprawdzanie dostępności aktualizacji w repozytorium GitHub...' 
-    });
-  }
-
-  const repoOwner = "kadwaolsztyn-afk";
-  const repoName = ".github-workflows-release.yml";
-  const currentVersion = getCurrentAppVersion();
-  
-  fetch(`https://api.github.com/repos/${repoOwner}/${repoName}/releases/latest`, {
-    headers: { 'User-Agent': 'Moto-Kartoteka-Updater' }
-  })
-  .then(res => {
-    if (!res.ok) throw new Error(`Status HTTP: ${res.status}`);
-    return res.json();
-  })
-  .then(data => {
-    const latestVersion = data.tag_name ? data.tag_name.replace(/^v/i, '').trim() : currentVersion;
-    const isNewAvailable = isVersionNewer(latestVersion, currentVersion);
-    
-    console.log(`Porównanie wersji - Bieżąca: ${currentVersion}, Najnowsza na GitHub: ${latestVersion} (Czy nowa dostępna: ${isNewAvailable})`);
-    
-    if (isNewAvailable) {
-      if (mainWindow) {
-        mainWindow.webContents.send('update-status', { 
-          step: 'ready', 
-          isNewAvailable: true,
-          log: `NETWORK: Wykryto nową wersję ${latestVersion} na serwerze (Twoja obecna wersja: ${currentVersion}).`,
-          version: latestVersion,
-          changelog: data.body ? data.body.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(0, 10) : ['Nowa wersja oprogramowania jest dostępna.'],
-          files: data.assets && data.assets.length > 0 
-            ? data.assets.map(asset => ({ 
-                name: asset.name, 
-                size: `${(asset.size / 1024 / 1024).toFixed(2)} MB`, 
-                category: asset.name.endsWith('.exe') ? 'Aplikacja (EXE)' : 'Paczka',
-                downloadUrl: asset.browser_download_url
-              }))
-            : [{ name: `Moto-Kartoteka Setup ${latestVersion}.exe`, size: 'Zależna od wersji', category: 'Aplikacja (EXE)' }]
-        });
-      }
-      
-      if (app.isPackaged && hasAutoUpdater && autoUpdater) {
-        console.log('Aplikacja spakowana. Inicjowanie autoUpdater...');
-        autoUpdater.checkForUpdates().catch(err => {
-          console.error('Błąd autoUpdater w tle:', err);
-        });
-      }
-    } else {
-      if (mainWindow && !silent) {
-        mainWindow.webContents.send('update-status', { 
-          step: 'success', 
-          isNewAvailable: false,
-          version: currentVersion,
-          log: `SYSTEM: Posiadasz najnowszą wersję oprogramowania (${currentVersion}). Aktualizacja nie jest wymagana.` 
-        });
-      }
+function sendUpdateStatus(payload) {
+  try {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('update-status', payload);
     }
-  })
-  .catch(fetchErr => {
-    console.error('Błąd pobierania informacji o wydaniu z GitHub:', fetchErr);
-    if (mainWindow && !silent) {
-      mainWindow.webContents.send('update-status', { 
-        step: 'failed', 
-        log: `ERROR: Błąd połączenia z API GitHub: ${fetchErr.message || fetchErr}` 
+  } catch (err) {
+    console.warn('Nie udało się wysłać statusu aktualizacji do okna:', err.message);
+  }
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+  const fetchEngine = (net && typeof net.fetch === 'function') ? net.fetch : fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchEngine(url, {
+      ...options,
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchExpandedAssets(repoOwner, repoName, tag) {
+  const files = [];
+  if (!tag) return files;
+  try {
+    const assetsUrl = `https://github.com/${repoOwner}/${repoName}/releases/expanded_assets/${encodeURIComponent(tag)}`;
+    const res = await fetchWithTimeout(assetsUrl, {
+      headers: { 'User-Agent': 'Moto-Kartoteka-Updater' }
+    }, 8000);
+    if (!res.ok) return files;
+    const html = await res.text();
+    const linkRegex = /href="([^"]*\/releases\/download\/[^"]+)"/gi;
+    const seen = new Set();
+    let m;
+    while ((m = linkRegex.exec(html)) !== null) {
+      const relHref = m[1];
+      const fullUrl = relHref.startsWith('http') ? relHref : `https://github.com${relHref}`;
+      if (seen.has(fullUrl)) continue;
+      seen.add(fullUrl);
+      const rawName = decodeURIComponent(relHref.split('/').pop() || '');
+      if (!rawName || rawName.endsWith('.blockmap') || rawName.endsWith('.yml')) continue;
+      files.push({
+        name: rawName,
+        size: 'Instalator',
+        category: rawName.toLowerCase().endsWith('.exe') ? 'Aplikacja (EXE)' : 'Paczka',
+        downloadUrl: fullUrl
       });
     }
-  });
+  } catch (err) {
+    console.warn('Nie udało się pobrać listy zasobów z expanded_assets:', err.message || err);
+  }
+  return files;
+}
+
+async function fetchAtomLatestEntry(repoOwner, repoName) {
+  try {
+    const atomUrl = `https://github.com/${repoOwner}/${repoName}/releases.atom?_t=${Date.now()}`;
+    const res = await fetchWithTimeout(atomUrl, {
+      headers: { 'User-Agent': 'Moto-Kartoteka-Updater' }
+    }, 8000);
+    if (!res.ok) return null;
+    const xml = await res.text();
+    const entryMatch = xml.match(/<entry>([\s\S]*?)<\/entry>/i);
+    if (!entryMatch) return null;
+    const entry = entryMatch[1];
+    const linkMatch = entry.match(/href="([^"]*\/releases\/tag\/([^"]+))"/i);
+    const titleMatch = entry.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
+    const tag = linkMatch ? decodeURIComponent(linkMatch[2]).trim() : (titleMatch ? decodeXmlEntities(titleMatch[1]) : '');
+    const rawNotes = contentMatch ? decodeXmlEntities(contentMatch[1]) : '';
+    const changelog = rawNotes && rawNotes.toLowerCase() !== 'no content.'
+      ? rawNotes.split(/\s*[•\n\r]+\s*/).map(s => s.trim()).filter(Boolean).slice(0, 10)
+      : [];
+    return {
+      tag,
+      version: cleanVersionString(tag || (titleMatch ? titleMatch[1] : '')),
+      changelog,
+      htmlUrl: linkMatch ? linkMatch[1] : `https://github.com/${repoOwner}/${repoName}/releases/tag/${encodeURIComponent(tag)}`
+    };
+  } catch (err) {
+    console.warn('Nie udało się odczytać releases.atom:', err.message || err);
+    return null;
+  }
+}
+
+async function fetchLatestGitHubRelease(repoOwner, repoName) {
+  // 1. Oficjalne API GitHub
+  try {
+    const apiUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/releases/latest`;
+    const res = await fetchWithTimeout(apiUrl, {
+      headers: {
+        'User-Agent': 'Moto-Kartoteka-Updater',
+        'Accept': 'application/vnd.github.v3+json',
+        'Cache-Control': 'no-cache'
+      }
+    }, 7000);
+
+    if (res.ok) {
+      const data = await res.json();
+      const tag = data.tag_name ? String(data.tag_name).trim() : '';
+      const latestVersion = cleanVersionString(tag || data.name || '');
+      if (latestVersion) {
+        const assets = Array.isArray(data.assets) ? data.assets : [];
+        const filteredAssets = assets.filter(a => a && a.name && !a.name.endsWith('.blockmap') && !a.name.endsWith('.yml'));
+        const files = filteredAssets.length > 0
+          ? filteredAssets.map(asset => ({
+              name: asset.name,
+              size: `${(asset.size / 1024 / 1024).toFixed(2)} MB`,
+              category: asset.name.toLowerCase().endsWith('.exe') ? 'Aplikacja (EXE)' : 'Paczka',
+              downloadUrl: asset.browser_download_url
+            }))
+          : [{
+              name: `Moto-Kartoteka-Setup-${latestVersion}.exe`,
+              size: 'Instalator',
+              category: 'Aplikacja (EXE)',
+              downloadUrl: data.html_url
+            }];
+
+        const changelog = data.body
+          ? String(data.body).split(/\r?\n/).map(line => line.replace(/^[-*]\s*/, '').trim()).filter(Boolean).slice(0, 10)
+          : ['Nowa wersja oprogramowania jest dostępna.'];
+
+        return {
+          source: 'api',
+          tag,
+          latestVersion,
+          changelog,
+          files,
+          htmlUrl: data.html_url
+        };
+      }
+    } else {
+      console.warn(`GitHub API zwróciło status ${res.status} — przełączanie na bezpieczne źródło zapasowe GitHub.`);
+    }
+  } catch (apiErr) {
+    console.warn('Błąd zapytania do api.github.com — przełączanie na źródło zapasowe:', apiErr.message || apiErr);
+  }
+
+  // 2. Zapasowe sprawdzenie przez przekierowanie strony GitHub Releases (bez limitów API!)
+  try {
+    const latestPageUrl = `https://github.com/${repoOwner}/${repoName}/releases/latest`;
+    const pageRes = await fetchWithTimeout(latestPageUrl, {
+      headers: { 'User-Agent': 'Moto-Kartoteka-Updater' },
+      redirect: 'follow'
+    }, 8000);
+
+    if (pageRes.ok) {
+      const finalUrl = pageRes.url || '';
+      const tagMatch = finalUrl.match(/\/releases\/tag\/([^/?#]+)/i);
+      let tag = tagMatch ? decodeURIComponent(tagMatch[1]).trim() : '';
+      if (!tag) {
+        const html = await pageRes.text();
+        const htmlTagMatch = html.match(/\/releases\/tag\/([^"/?#]+)/i);
+        if (htmlTagMatch) tag = decodeURIComponent(htmlTagMatch[1]).trim();
+      }
+
+      if (tag) {
+        const latestVersion = cleanVersionString(tag);
+        if (latestVersion) {
+          const [expandedFiles, atomEntry] = await Promise.all([
+            fetchExpandedAssets(repoOwner, repoName, tag),
+            fetchAtomLatestEntry(repoOwner, repoName)
+          ]);
+
+          const files = expandedFiles.length > 0
+            ? expandedFiles
+            : [{
+                name: `Moto-Kartoteka-Setup-${latestVersion}.exe`,
+                size: 'Instalator',
+                category: 'Aplikacja (EXE)',
+                downloadUrl: `https://github.com/${repoOwner}/${repoName}/releases/download/${encodeURIComponent(tag)}/Moto-Kartoteka-Setup-${latestVersion}.exe`
+              }];
+
+          const changelog = (atomEntry && atomEntry.changelog && atomEntry.changelog.length > 0)
+            ? atomEntry.changelog
+            : [`Wydano wersję ${latestVersion} (tag ${tag}).`];
+
+          return {
+            source: 'web',
+            tag,
+            latestVersion,
+            changelog,
+            files,
+            htmlUrl: `https://github.com/${repoOwner}/${repoName}/releases/tag/${encodeURIComponent(tag)}`
+          };
+        }
+      }
+    }
+  } catch (webErr) {
+    console.warn('Błąd zapasowego sprawdzenia przez GitHub Releases WWW:', webErr.message || webErr);
+  }
+
+  // 3. Drugie zapasowe źródło: kanał releases.atom (bez limitów API!)
+  const atomEntry = await fetchAtomLatestEntry(repoOwner, repoName);
+  if (atomEntry && atomEntry.version) {
+    const expandedFiles = atomEntry.tag
+      ? await fetchExpandedAssets(repoOwner, repoName, atomEntry.tag)
+      : [];
+    const files = expandedFiles.length > 0
+      ? expandedFiles
+      : [{
+          name: `Moto-Kartoteka-Setup-${atomEntry.version}.exe`,
+          size: 'Instalator',
+          category: 'Aplikacja (EXE)',
+          downloadUrl: `https://github.com/${repoOwner}/${repoName}/releases/download/${encodeURIComponent(atomEntry.tag || `v${atomEntry.version}`)}/Moto-Kartoteka-Setup-${atomEntry.version}.exe`
+        }];
+
+    return {
+      source: 'atom',
+      tag: atomEntry.tag,
+      latestVersion: atomEntry.version,
+      changelog: atomEntry.changelog.length > 0 ? atomEntry.changelog : [`Wydano wersję ${atomEntry.version}.`],
+      files,
+      htmlUrl: atomEntry.htmlUrl
+    };
+  }
+
+  throw new Error('Nie udało się połączyć z żadnym punktem końcowym GitHub Releases.');
+}
+
+async function runCheckForUpdates(silent = false) {
+  if (activeUpdateCheckPromise) {
+    return activeUpdateCheckPromise;
+  }
+
+  activeUpdateCheckPromise = (async () => {
+    console.log(`Sprawdzanie aktualizacji (tryb cichy: ${silent})...`);
+
+    const repoOwner = "kadwaolsztyn-afk";
+    const repoName = ".github-workflows-release.yml";
+    const currentVersion = getCurrentAppVersion();
+
+    if (!silent) {
+      sendUpdateStatus({
+        step: 'checking',
+        currentVersion,
+        log: 'SYSTEM: Sprawdzanie dostępności aktualizacji w repozytorium GitHub...'
+      });
+    }
+
+    try {
+      const release = await fetchLatestGitHubRelease(repoOwner, repoName);
+      const latestVersion = release.latestVersion || currentVersion;
+      const isNewAvailable = isVersionNewer(latestVersion, currentVersion);
+
+      console.log(`Porównanie wersji (${release.source}) - Bieżąca: ${currentVersion}, Najnowsza na GitHub: ${latestVersion} (Czy nowa dostępna: ${isNewAvailable})`);
+
+      if (isNewAvailable) {
+        sendUpdateStatus({
+          step: 'ready',
+          isNewAvailable: true,
+          currentVersion,
+          version: latestVersion,
+          log: `NETWORK: Wykryto nową wersję ${latestVersion} na serwerze (Twoja obecna wersja: ${currentVersion}).`,
+          changelog: release.changelog,
+          files: release.files
+        });
+
+        return {
+          success: true,
+          currentVersion,
+          latestVersion,
+          isNewAvailable: true,
+          changelog: release.changelog,
+          files: release.files
+        };
+      } else {
+        if (!silent) {
+          sendUpdateStatus({
+            step: 'success',
+            isNewAvailable: false,
+            currentVersion,
+            version: latestVersion,
+            changelog: release.changelog,
+            files: release.files,
+            log: `SYSTEM: Posiadasz najnowszą wersję oprogramowania (${currentVersion}). Aktualizacja nie jest wymagana.`
+          });
+        }
+
+        return {
+          success: true,
+          currentVersion,
+          latestVersion,
+          isNewAvailable: false,
+          changelog: release.changelog,
+          files: release.files
+        };
+      }
+    } catch (fetchErr) {
+      console.error('Błąd pobierania informacji o wydaniu z GitHub:', fetchErr);
+      if (!silent) {
+        sendUpdateStatus({
+          step: 'failed',
+          currentVersion,
+          log: `ERROR: Błąd połączenia z repozytorium GitHub: ${fetchErr.message || fetchErr}`
+        });
+      }
+      return {
+        success: false,
+        currentVersion,
+        error: fetchErr.message || String(fetchErr)
+      };
+    } finally {
+      activeUpdateCheckPromise = null;
+    }
+  })();
+
+  return activeUpdateCheckPromise;
 }
 
 // Funkcja pomocnicza do bezpośredniego pobierania i uruchamiania pliku instalacyjnego .exe
@@ -661,25 +892,21 @@ async function downloadAndInstallDirectly(downloadUrl, version, fileName) {
 
     if (!downloadUrl) {
       try {
-        const res = await fetch(`https://api.github.com/repos/${repoOwner}/${repoName}/releases/latest`, {
-          headers: { 'User-Agent': 'Moto-Kartoteka-Updater' }
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const exeAsset = data.assets && data.assets.find(a => a.name.toLowerCase().endsWith('.exe'));
-          if (exeAsset && exeAsset.browser_download_url) {
-            downloadUrl = exeAsset.browser_download_url;
-            fileName = exeAsset.name;
-          }
+        const release = await fetchLatestGitHubRelease(repoOwner, repoName);
+        const exeAsset = release.files && release.files.find(f => f.name && f.name.toLowerCase().endsWith('.exe'));
+        if (exeAsset && exeAsset.downloadUrl) {
+          downloadUrl = exeAsset.downloadUrl;
+          fileName = exeAsset.name;
+          if (!version) version = release.latestVersion;
         }
       } catch (e) {
-        console.error('Błąd pobierania informacji o wyprzedzającym pliku .exe z GitHub:', e);
+        console.error('Błąd pobierania informacji o pliku .exe z GitHub:', e);
       }
     }
 
     if (!downloadUrl) {
       const ver = version || getCurrentAppVersion() || '26.12.25';
-      downloadUrl = `https://github.com/${repoOwner}/${repoName}/releases/download/v${ver}/Moto-Kartoteka.Setup.${ver}.exe`;
+      downloadUrl = `https://github.com/${repoOwner}/${repoName}/releases/download/v${ver}/Moto-Kartoteka-Setup-${ver}.exe`;
     }
 
     // Używamy unikalnej nazwy pliku z czasem Unix (Timestamp), aby uniknąć nakładania i blokowania plików w %TEMP% (EBUSY / EPERM)
@@ -700,16 +927,14 @@ async function downloadAndInstallDirectly(downloadUrl, version, fileName) {
 
     console.log(`Pobieranie bezpośrednie z ${downloadUrl} do ${targetPath}`);
 
-    if (mainWindow) {
-      mainWindow.webContents.send('update-status', { 
-        step: 'downloading', 
-        progress: 0,
-        speed: '1.5 MB/s',
-        log: `SYSTEM: Pobieranie instalatora nowej wersji z serwera (${outputName})...` 
-      });
-    }
+    sendUpdateStatus({
+      step: 'downloading',
+      progress: 0,
+      speed: 'Łączenie...',
+      log: `SYSTEM: Pobieranie instalatora nowej wersji z serwera (${fileName || outputName})...`
+    });
 
-    const fetchEngine = net.fetch || fetch;
+    const fetchEngine = (net && typeof net.fetch === 'function') ? net.fetch : fetch;
     const response = await fetchEngine(downloadUrl, {
       headers: { 'User-Agent': 'Moto-Kartoteka-Updater' },
       redirect: 'follow'
@@ -745,14 +970,12 @@ async function downloadAndInstallDirectly(downloadUrl, version, fileName) {
         const bytesPerSecond = elapsedSeconds > 0 ? downloadedBytes / elapsedSeconds : 0;
         const speedMb = (bytesPerSecond / 1024 / 1024).toFixed(1);
 
-        if (mainWindow) {
-          mainWindow.webContents.send('update-status', {
-            step: 'downloading',
-            progress: Math.min(progress, 99),
-            speed: `${speedMb} MB/s`,
-            log: `DOWNLOAD: Pobrano ${(downloadedBytes / 1024 / 1024).toFixed(1)} MB (${progress.toFixed(0)}%) [${speedMb} MB/s]`
-          });
-        }
+        sendUpdateStatus({
+          step: 'downloading',
+          progress: Math.min(progress, 99),
+          speed: `${speedMb} MB/s`,
+          log: `DOWNLOAD: Pobrano ${(downloadedBytes / 1024 / 1024).toFixed(1)} MB (${progress.toFixed(0)}%) [${speedMb} MB/s]`
+        });
       }
     }
 
@@ -770,13 +993,11 @@ async function downloadAndInstallDirectly(downloadUrl, version, fileName) {
     // Krótka pauza (800ms) pozwalająca antywirusowi (np. Windows Defender) na zakończenie skanowania otwartego pliku w %TEMP%
     await new Promise(r => setTimeout(r, 800));
 
-    if (mainWindow) {
-      mainWindow.webContents.send('update-status', {
-        step: 'installing',
-        progress: 100,
-        log: `SUCCESS: Pomyślnie pobrano instalator (${(downloadedBytes / 1024 / 1024).toFixed(1)} MB). Uruchamianie procedury instalacji...`
-      });
-    }
+    sendUpdateStatus({
+      step: 'installing',
+      progress: 100,
+      log: `SUCCESS: Pomyślnie pobrano instalator (${(downloadedBytes / 1024 / 1024).toFixed(1)} MB). Uruchamianie procedury instalacji...`
+    });
 
     console.log(`Uruchamianie instalatora: ${targetPath}`);
 
@@ -810,12 +1031,10 @@ async function downloadAndInstallDirectly(downloadUrl, version, fileName) {
       throw new Error(`Nie udało się uruchomić pobranego instalatora: ${lastLaunchErr}`);
     }
 
-    if (mainWindow) {
-      mainWindow.webContents.send('update-status', {
-        step: 'installing',
-        log: 'INSTALL: Instalator został pomyślnie uruchomiony w tle. Zamykanie programu...'
-      });
-    }
+    sendUpdateStatus({
+      step: 'installing',
+      log: 'INSTALL: Instalator został pomyślnie uruchomiony w tle. Zamykanie programu...'
+    });
 
     // Zamykamy aplikację natychmiast, aby zwalniać pliki wykonywalne (Moto-Kartoteka.exe) przed próbną podmianą przez instalator!
     setTimeout(() => {
@@ -829,91 +1048,28 @@ async function downloadAndInstallDirectly(downloadUrl, version, fileName) {
 
   } catch (err) {
     console.error('Błąd bezpośredniego pobierania/instalacji:', err);
-    if (mainWindow) {
-      mainWindow.webContents.send('update-status', {
-        step: 'failed',
-        log: `ERROR: Błąd podczas pobierania lub uruchamiania instalatora: ${err.message || err}`
-      });
-    }
+    sendUpdateStatus({
+      step: 'failed',
+      log: `ERROR: Błąd podczas pobierania lub uruchamiania instalatora: ${err.message || err}`
+    });
   }
 }
 
-// Obsługa IPC do ręcznego wywołania sprawdzania aktualizacji
-ipcMain.handle('check-for-updates', () => {
-  runCheckForUpdates(false);
+ipcMain.handle('get-app-version', () => {
+  return getCurrentAppVersion();
+});
+
+// Obsługa IPC do ręcznego lub cichego sprawdzania aktualizacji
+ipcMain.handle('check-for-updates', async (event, options) => {
+  const silent = Boolean(options && options.silent);
+  return await runCheckForUpdates(silent);
 });
 
 // Obsługa IPC do rozpoczęcia pobierania i instalowania aktualizacji
 ipcMain.handle('start-download-update', async (event, updateInfo) => {
   console.log('Uruchamianie pobierania/instalacji aktualizacji...', updateInfo);
-  
   const downloadUrl = updateInfo?.downloadUrl || updateInfo?.url;
   const version = updateInfo?.version;
   const fileName = updateInfo?.fileName || updateInfo?.name;
-
-  let autoUpdaterStarted = false;
-  if (app.isPackaged && hasAutoUpdater && autoUpdater) {
-    try {
-      console.log('Wywoływanie autoUpdater.downloadUpdate()...');
-      await autoUpdater.downloadUpdate();
-      autoUpdaterStarted = true;
-    } catch (err) {
-      console.warn('autoUpdater.downloadUpdate() zwrócił błąd, przełączanie na pobieranie bezpośrednie:', err.message);
-    }
-  }
-
-  if (!autoUpdaterStarted) {
-    await downloadAndInstallDirectly(downloadUrl, version, fileName);
-  }
+  await downloadAndInstallDirectly(downloadUrl, version, fileName);
 });
-
-if (hasAutoUpdater && autoUpdater) {
-  autoUpdater.autoDownload = false; // Pobieramy na żądanie użytkownika
-
-  autoUpdater.on('checking-for-update', () => {
-    console.log('autoUpdater: checking-for-update...');
-  });
-
-  autoUpdater.on('update-available', (info) => {
-    console.log('autoUpdater: update-available:', info.version);
-  });
-
-  autoUpdater.on('update-not-available', () => {
-    console.log('autoUpdater: update-not-available');
-  });
-
-  autoUpdater.on('error', (err) => {
-    console.error('autoUpdater error:', err);
-    if (mainWindow) {
-      mainWindow.webContents.send('update-status', { 
-        step: 'failed', 
-        log: `ERROR: Błąd automatycznej aktualizacji: ${err.message || err}` 
-      });
-    }
-  });
-
-  autoUpdater.on('download-progress', (progressObj) => {
-    console.log('download-progress:', progressObj.percent);
-    if (mainWindow) {
-      mainWindow.webContents.send('update-status', { 
-        step: 'downloading', 
-        log: `DOWNLOAD: Pobieranie pakietu: ${progressObj.percent.toFixed(1)}% (${(progressObj.bytesPerSecond / 1024 / 1024).toFixed(2)} MB/s)`,
-        progress: progressObj.percent,
-        speed: `${(progressObj.bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s`
-      });
-    }
-  });
-
-  autoUpdater.on('update-downloaded', (info) => {
-    console.log('update-downloaded:', info.version);
-    if (mainWindow) {
-      mainWindow.webContents.send('update-status', { 
-        step: 'installing', 
-        log: 'SUCCESS: Pakiet aktualizacyjny został pobrany. Ponowne uruchamianie i zastępowanie plików aplikacji...' 
-      });
-    }
-    setTimeout(() => {
-      autoUpdater.quitAndInstall(false, true);
-    }, 1500);
-  });
-}

@@ -522,7 +522,7 @@ Zwróć wynik jako poprawny obiekt JSON o schemacie:
     } catch (err) {
       console.error("Error reading package.json version:", err);
     }
-    return "26.8.3";
+    return "26.12.25";
   }
 
   function isVersionNewer(latest: string, current: string): boolean {
@@ -548,99 +548,259 @@ Zwróć wynik jako poprawny obiekt JSON o schemacie:
     return false;
   }
 
-  // API Route for checking program updates (Real GitHub Integration)
+  async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 8000): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function decodeXmlEntities(str: string): string {
+    return String(str || '')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  interface UpdateFileInfo {
+    name: string;
+    size: string;
+    category: string;
+    downloadUrl: string;
+  }
+
+  async function fetchExpandedAssetsServer(repoOwner: string, repoName: string, tag: string): Promise<UpdateFileInfo[]> {
+    const files: UpdateFileInfo[] = [];
+    if (!tag) return files;
+    try {
+      const assetsUrl = `https://github.com/${repoOwner}/${repoName}/releases/expanded_assets/${encodeURIComponent(tag)}`;
+      const res = await fetchWithTimeout(assetsUrl, { headers: { "User-Agent": "Moto-Kartoteka-Updater" } }, 8000);
+      if (!res.ok) return files;
+      const html = await res.text();
+      const linkRegex = /href="([^"]*\/releases\/download\/[^"]+)"/gi;
+      const seen = new Set<string>();
+      let m: RegExpExecArray | null;
+      while ((m = linkRegex.exec(html)) !== null) {
+        const relHref = m[1];
+        const fullUrl = relHref.startsWith('http') ? relHref : `https://github.com${relHref}`;
+        if (seen.has(fullUrl)) continue;
+        seen.add(fullUrl);
+        const rawName = decodeURIComponent(relHref.split('/').pop() || '');
+        if (!rawName || rawName.endsWith('.blockmap') || rawName.endsWith('.yml')) continue;
+        files.push({
+          name: rawName,
+          size: "Instalator",
+          category: rawName.toLowerCase().endsWith(".exe") ? "Aplikacja (EXE)" : "Paczka",
+          downloadUrl: fullUrl
+        });
+      }
+    } catch (err: any) {
+      console.warn("Nie udało się pobrać zasobów z expanded_assets:", err?.message || err);
+    }
+    return files;
+  }
+
+  async function fetchAtomLatestServer(repoOwner: string, repoName: string) {
+    try {
+      const atomUrl = `https://github.com/${repoOwner}/${repoName}/releases.atom?_t=${Date.now()}`;
+      const res = await fetchWithTimeout(atomUrl, { headers: { "User-Agent": "Moto-Kartoteka-Updater" } }, 8000);
+      if (!res.ok) return null;
+      const xml = await res.text();
+      const entryMatch = xml.match(/<entry>([\s\S]*?)<\/entry>/i);
+      if (!entryMatch) return null;
+      const entry = entryMatch[1];
+      const linkMatch = entry.match(/href="([^"]*\/releases\/tag\/([^"]+))"/i);
+      const titleMatch = entry.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const contentMatch = entry.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
+      const tag = linkMatch ? decodeURIComponent(linkMatch[2]).trim() : (titleMatch ? decodeXmlEntities(titleMatch[1]) : '');
+      const rawNotes = contentMatch ? decodeXmlEntities(contentMatch[1]) : '';
+      const changelog = rawNotes && rawNotes.toLowerCase() !== 'no content.'
+        ? rawNotes.split(/\s*[•\n\r]+\s*/).map(s => s.trim()).filter(Boolean).slice(0, 10)
+        : [];
+      return {
+        tag,
+        version: cleanVersionString(tag || (titleMatch ? titleMatch[1] : '')),
+        changelog
+      };
+    } catch (err: any) {
+      console.warn("Nie udało się odczytać releases.atom:", err?.message || err);
+      return null;
+    }
+  }
+
+  // API Route for checking program updates (Real GitHub Integration with rate-limit-free fallbacks)
   app.get("/api/check-program-update", async (req, res) => {
     try {
       const repoOwner = "kadwaolsztyn-afk";
       const repoName = ".github-workflows-release.yml";
       const currentVersion = getCurrentAppVersion();
-      
-      // Wywołujemy oficjalne API GitHuba po najnowsze stabilne wydanie (release)
-      const githubUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/releases/latest`;
-      
-      const response = await fetch(githubUrl, {
-        headers: {
-          "User-Agent": "Moto-Kartoteka-Updater",
-          "Accept": "application/vnd.github.v3+json"
-        }
-      });
 
-      if (!response.ok) {
-        // Jeśli repozytorium jeszcze nie ma wydań (np. zwraca 404) lub wystąpił limit zapytań
-        return res.json({
-          success: true,
-          currentVersion: currentVersion,
-          latestVersion: currentVersion,
-          isNewAvailable: false,
-          required: false,
-          isGitHubFallback: true,
-          changelog: [
-            `Połączono z repozytorium: github.com/${repoOwner}/${repoName}`,
-            `Obecna wersja programu: ${currentVersion}`,
-            "Status: Posiadasz najnowszą wersję lub brak publicznych wydań na GitHubie."
-          ],
-          files: []
+      let latestVersion = "";
+      let changelogLines: string[] = [];
+      let files: UpdateFileInfo[] = [];
+      let source = "";
+
+      // 1. Oficjalne API GitHub
+      try {
+        const githubUrl = `https://api.github.com/repos/${repoOwner}/${repoName}/releases/latest`;
+        const response = await fetchWithTimeout(githubUrl, {
+          headers: {
+            "User-Agent": "Moto-Kartoteka-Updater",
+            "Accept": "application/vnd.github.v3+json",
+            "Cache-Control": "no-cache"
+          }
+        }, 7000);
+
+        if (response.ok) {
+          const releaseData = await response.json();
+          const tag = releaseData.tag_name ? String(releaseData.tag_name).trim() : '';
+          latestVersion = cleanVersionString(tag || releaseData.name || '');
+
+          if (latestVersion) {
+            source = "api";
+            changelogLines = releaseData.body
+              ? String(releaseData.body)
+                  .split(/\r?\n/)
+                  .map((line: string) => line.replace(/^-\s*/, "").replace(/^\*\s*/, "").trim())
+                  .filter((line: string) => line.length > 0)
+                  .slice(0, 10)
+              : ["Wydano stabilną kompilację oprogramowania."];
+
+            interface GitHubAsset {
+              name: string;
+              size: number;
+              browser_download_url: string;
+            }
+
+            const assets = (releaseData.assets || []).filter((a: GitHubAsset) => a?.name && !a.name.endsWith('.blockmap') && !a.name.endsWith('.yml'));
+            files = assets.length > 0
+              ? assets.map((asset: GitHubAsset) => {
+                  const sizeInMB = (asset.size / (1024 * 1024)).toFixed(2);
+                  let category = "Plik główny";
+                  if (asset.name.toLowerCase().endsWith(".exe")) category = "Aplikacja (EXE)";
+                  else if (asset.name.toLowerCase().endsWith(".zip")) category = "Archiwum (ZIP)";
+                  return {
+                    name: asset.name,
+                    size: `${sizeInMB} MB`,
+                    category,
+                    downloadUrl: asset.browser_download_url
+                  };
+                })
+              : [{
+                  name: `Moto-Kartoteka-Setup-${latestVersion}.exe`,
+                  size: "Zależna od wersji",
+                  category: "Aplikacja (EXE)",
+                  downloadUrl: releaseData.html_url
+                }];
+          }
+        } else {
+          console.warn(`GitHub API /releases/latest zwróciło HTTP ${response.status} — używam źródła zapasowego.`);
+        }
+      } catch (apiErr: any) {
+        console.warn("Błąd zapytania do api.github.com — używam źródła zapasowego:", apiErr?.message || apiErr);
+      }
+
+      // 2. Fallback: GitHub Web Redirect + Expanded Assets + Atom (bez limitów API)
+      if (!latestVersion) {
+        try {
+          const latestPageUrl = `https://github.com/${repoOwner}/${repoName}/releases/latest`;
+          const pageRes = await fetchWithTimeout(latestPageUrl, {
+            headers: { "User-Agent": "Moto-Kartoteka-Updater" },
+            redirect: "follow"
+          }, 8000);
+
+          if (pageRes.ok) {
+            const finalUrl = pageRes.url || '';
+            const tagMatch = finalUrl.match(/\/releases\/tag\/([^/?#]+)/i);
+            let tag = tagMatch ? decodeURIComponent(tagMatch[1]).trim() : '';
+            if (!tag) {
+              const html = await pageRes.text();
+              const htmlTagMatch = html.match(/\/releases\/tag\/([^"/?#]+)/i);
+              if (htmlTagMatch) tag = decodeURIComponent(htmlTagMatch[1]).trim();
+            }
+
+            if (tag) {
+              latestVersion = cleanVersionString(tag);
+              if (latestVersion) {
+                source = "web";
+                const [expandedFiles, atomEntry] = await Promise.all([
+                  fetchExpandedAssetsServer(repoOwner, repoName, tag),
+                  fetchAtomLatestServer(repoOwner, repoName)
+                ]);
+                files = expandedFiles.length > 0
+                  ? expandedFiles
+                  : [{
+                      name: `Moto-Kartoteka-Setup-${latestVersion}.exe`,
+                      size: "Instalator",
+                      category: "Aplikacja (EXE)",
+                      downloadUrl: `https://github.com/${repoOwner}/${repoName}/releases/download/${encodeURIComponent(tag)}/Moto-Kartoteka-Setup-${latestVersion}.exe`
+                    }];
+                changelogLines = (atomEntry && atomEntry.changelog.length > 0)
+                  ? atomEntry.changelog
+                  : [`Wydano wersję ${latestVersion} (tag ${tag}).`];
+              }
+            }
+          }
+        } catch (webErr: any) {
+          console.warn("Błąd zapasowego sprawdzenia przez GitHub WWW:", webErr?.message || webErr);
+        }
+      }
+
+      // 3. Drugi fallback: releases.atom
+      if (!latestVersion) {
+        const atomEntry = await fetchAtomLatestServer(repoOwner, repoName);
+        if (atomEntry && atomEntry.version) {
+          source = "atom";
+          latestVersion = atomEntry.version;
+          const expandedFiles = atomEntry.tag
+            ? await fetchExpandedAssetsServer(repoOwner, repoName, atomEntry.tag)
+            : [];
+          files = expandedFiles.length > 0
+            ? expandedFiles
+            : [{
+                name: `Moto-Kartoteka-Setup-${latestVersion}.exe`,
+                size: "Instalator",
+                category: "Aplikacja (EXE)",
+                downloadUrl: `https://github.com/${repoOwner}/${repoName}/releases/download/${encodeURIComponent(atomEntry.tag || `v${latestVersion}`)}/Moto-Kartoteka-Setup-${latestVersion}.exe`
+              }];
+          changelogLines = atomEntry.changelog.length > 0
+            ? atomEntry.changelog
+            : [`Wydano wersję ${latestVersion}.`];
+        }
+      }
+
+      if (!latestVersion) {
+        return res.status(503).json({
+          success: false,
+          currentVersion,
+          error: "Nie udało się połączyć z repozytorium GitHub. Spróbuj ponownie za chwilę."
         });
       }
 
-      const releaseData = await response.json();
-      const latestVersion = releaseData.tag_name ? releaseData.tag_name.replace(/^v/i, '').trim() : currentVersion;
       const isNewAvailable = isVersionNewer(latestVersion, currentVersion);
-      
-      // Analizujemy opis zmian
-      const changelogLines = releaseData.body
-        ? releaseData.body
-            .split(/\r?\n/)
-            .map((line: string) => line.replace(/^-\s*/, "").replace(/^\*\s*/, "").trim())
-            .filter((line: string) => line.length > 0)
-            .slice(0, 10)
-        : ["Brak dodatkowego opisu zmian dla tego wydania."];
-
-      // Mapujemy załączone pliki binarne (assets) z wydania na potrzeby aktualizatora
-      interface GitHubAsset {
-        name: string;
-        size: number;
-        browser_download_url: string;
-      }
-
-      const files = releaseData.assets && releaseData.assets.length > 0
-        ? releaseData.assets.map((asset: GitHubAsset) => {
-            const sizeInMB = (asset.size / (1024 * 1024)).toFixed(2);
-            let category = "Plik główny";
-            if (asset.name.endsWith(".exe")) category = "Aplikacja (EXE)";
-            else if (asset.name.endsWith(".zip")) category = "Archiwum (ZIP)";
-            else if (asset.name.endsWith(".dll")) category = "Biblioteka (DLL)";
-            else if (asset.name.endsWith(".db")) category = "Baza danych";
-
-            return {
-              name: asset.name,
-              size: `${sizeInMB} MB`,
-              category: category,
-              downloadUrl: asset.browser_download_url
-            };
-          })
-        : [
-            { 
-              name: `Moto-Kartoteka Setup ${latestVersion}.exe`, 
-              size: "Zależna od wersji", 
-              category: "Aplikacja (EXE)",
-              downloadUrl: releaseData.html_url 
-            }
-          ];
 
       res.json({
         success: true,
-        currentVersion: currentVersion,
-        latestVersion: latestVersion,
-        isNewAvailable: isNewAvailable,
+        source,
+        currentVersion,
+        latestVersion,
+        isNewAvailable,
         required: isNewAvailable,
         changelog: changelogLines.length > 0 ? changelogLines : ["Wydano stabilną kompilację oprogramowania."],
-        files: files
+        files
       });
 
     } catch (error: any) {
       console.error("Błąd integracji GitHub Updater:", error);
-      res.status(500).json({ error: "Błąd podczas odpytywania serwera aktualizacji GitHub" });
+      res.status(500).json({ success: false, error: "Błąd podczas odpytywania serwera aktualizacji GitHub" });
     }
   });
 
