@@ -51,7 +51,6 @@
           "arch": ["x64", "ia32"]
         }
       ],
-      "publisherName": "Fhu KaDWA",
       "icon": "build/icon.ico",
       "artifactName": "${productName} Setup ${version} ${arch}.${ext}"
     },
@@ -60,7 +59,7 @@
       "allowToChangeInstallationDirectory": true,
       "installerIcon": "build/installerIcon.ico",
       "uninstallerIcon": "build/uninstallerIcon.ico",
-      "installerHeaderIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/installerIcon.ico",
       "artifactName": "${productName} Setup ${version}.${ext}"
     }
   },
