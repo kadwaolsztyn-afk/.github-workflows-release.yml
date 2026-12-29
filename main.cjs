@@ -552,15 +552,15 @@ app.whenReady().then(() => {
           app.setVersion(pkg.version);
           console.log(`Programmatically configured Electron app version to match package.json: ${pkg.version}`);
         } else {
-          app.setVersion('26.12.26');
+          app.setVersion('26.12.26A');
         }
       } else {
-        app.setVersion('26.12.26');
+        app.setVersion('26.12.26A');
       }
     }
   } catch (err) {
     console.error('Error during programmatically setting app version:', err);
-    try { app.setVersion('26.12.26'); } catch (e) {}
+    try { app.setVersion('26.12.26A'); } catch (e) {}
   }
 
   createWindow();
@@ -580,8 +580,11 @@ app.on('window-all-closed', () => {
 
 function cleanVersionString(v) {
   if (!v) return '';
-  const match = String(v).match(/\d+(\.\d+)*/);
-  return match ? match[0] : '';
+  const match = String(v).match(/\d+(?:\.\d+)*[a-zA-Z]*/);
+  if (!match) return '';
+  const numPart = match[0].match(/^\d+(?:\.\d+)*/)?.[0] || '';
+  const suffixPart = match[0].slice(numPart.length).toUpperCase();
+  return `${numPart}${suffixPart}`;
 }
 
 function getCurrentAppVersion() {
@@ -602,7 +605,15 @@ function getCurrentAppVersion() {
       if (cleaned && cleaned !== '0.0.0' && cleaned !== '1.0.0') return cleaned;
     }
   } catch (e) {}
-  return '26.12.26';
+  return '26.12.26A';
+}
+
+function parseVersionParts(v) {
+  const cleaned = cleanVersionString(v);
+  const numMatch = cleaned.match(/^\d+(?:\.\d+)*/);
+  const nums = numMatch ? numMatch[0].split('.').map(p => parseInt(p, 10) || 0) : [];
+  const suffix = numMatch ? cleaned.slice(numMatch[0].length) : '';
+  return { nums, suffix };
 }
 
 function isVersionNewer(latest, current) {
@@ -611,21 +622,24 @@ function isVersionNewer(latest, current) {
   if (!cleanLatest || !cleanCurrent) return false;
   if (cleanLatest === cleanCurrent) return false;
 
-  const latestParts = cleanLatest.split('.').map(p => parseInt(p, 10) || 0);
-  const currentParts = cleanCurrent.split('.').map(p => parseInt(p, 10) || 0);
+  const latestParsed = parseVersionParts(cleanLatest);
+  const currentParsed = parseVersionParts(cleanCurrent);
 
-  if (latestParts.length === currentParts.length && latestParts.every((val, i) => val === currentParts[i])) {
-    return false;
-  }
-
-  const maxLength = Math.max(latestParts.length, currentParts.length);
+  const maxLength = Math.max(latestParsed.nums.length, currentParsed.nums.length);
   for (let i = 0; i < maxLength; i++) {
-    const l = latestParts[i] || 0;
-    const c = currentParts[i] || 0;
+    const l = latestParsed.nums[i] || 0;
+    const c = currentParsed.nums[i] || 0;
     if (l > c) return true;
     if (l < c) return false;
   }
-  return false;
+
+  if (latestParsed.suffix === currentParsed.suffix) return false;
+  if (!latestParsed.suffix && currentParsed.suffix) return false;
+  if (latestParsed.suffix && !currentParsed.suffix) return true;
+  if (latestParsed.suffix.length !== currentParsed.suffix.length) {
+    return latestParsed.suffix.length > currentParsed.suffix.length;
+  }
+  return latestParsed.suffix > currentParsed.suffix;
 }
 
 function sendUpdateStatus(payload) {
@@ -974,12 +988,12 @@ async function downloadAndInstallDirectly(downloadUrl, version, fileName) {
     }
 
     if (!downloadUrl) {
-      const ver = version || getCurrentAppVersion() || '26.12.26';
+      const ver = version || getCurrentAppVersion() || '26.12.26A';
       downloadUrl = `https://github.com/${repoOwner}/${repoName}/releases/download/v${ver}/Moto-Kartoteka-Setup-${ver}.exe`;
     }
 
     // Używamy unikalnej nazwy pliku z czasem Unix (Timestamp), aby uniknąć nakładania i blokowania plików w %TEMP% (EBUSY / EPERM)
-    const cleanVer = (version || getCurrentAppVersion() || '26.12.26').replace(/[^a-zA-Z0-9.-]/g, '_');
+    const cleanVer = (version || getCurrentAppVersion() || '26.12.26A').replace(/[^a-zA-Z0-9.-]/g, '_');
     const outputName = `Moto-Kartoteka_Setup_v${cleanVer}_${Date.now()}.exe`;
     const tempDir = app.getPath('temp');
     const targetPath = path.join(tempDir, outputName);

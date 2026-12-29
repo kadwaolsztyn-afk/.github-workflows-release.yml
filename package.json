@@ -1,7 +1,7 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "26.12.26",
+  "version": "26.12.26A",
   "description": "Profesjonalny program warsztatowy z bazą pojazdów, historią napraw, magazynem części i czarną listą klientów.",
   "author": "Fhu KaDWA <kadwaolsztyn@gmail.com>",
   "type": "module",
@@ -18,9 +18,10 @@
   "build": {
     "appId": "com.motokartoteka.app",
     "productName": "Moto-Kartoteka",
+    "buildVersion": "26.12.26.1",
     "copyright": "Copyright © 2026 Fhu KaDWA",
     "extraMetadata": {
-      "version": "26.12.26",
+      "version": "26.12.26A",
       "description": "Profesjonalny program warsztatowy z bazą pojazdów, historią napraw, magazynem części i czarną listą klientów.",
       "author": "Fhu KaDWA <kadwaolsztyn@gmail.com>"
     },
@@ -39,6 +40,7 @@
     ],
     "files": [
       "dist/**/*",
+      "!dist/server.cjs*",
       "main.cjs",
       "preload.cjs",
       "package.json"
@@ -51,10 +53,12 @@
         }
       ],
       "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker",
       "artifactName": "${productName}-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "installerIcon": "build/installerIcon.ico",
       "uninstallerIcon": "build/uninstallerIcon.ico",

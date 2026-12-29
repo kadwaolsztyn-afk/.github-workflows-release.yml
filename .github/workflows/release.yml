@@ -48,6 +48,9 @@ jobs:
 
       - name: Build Windows EXE installer
         shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
         run: |
           OWNER="${GITHUB_REPOSITORY%/*}"
           REPO="${GITHUB_REPOSITORY#*/}"
@@ -58,6 +61,28 @@ jobs:
             -c.publish.repo="$REPO" \
             -c.publish.releaseType=release
 
+      - name: Generate SHA-256 checksum for EXE
+        id: hash
+        shell: bash
+        run: |
+          shopt -s nullglob
+          EXE_FILES=(release-out/*.exe)
+          if [ ${#EXE_FILES[@]} -eq 0 ]; then
+            echo "ERROR: No EXE installer generated in release-out/"
+            exit 1
+          fi
+          EXE_FILE="${EXE_FILES[0]}"
+          SHA256=$(sha256sum "$EXE_FILE" | awk '{print $1}')
+          EXE_NAME=$(basename "$EXE_FILE")
+          echo "$SHA256  $EXE_NAME" > "${EXE_FILE}.sha256"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "exe_name=$EXE_NAME" >> "$GITHUB_OUTPUT"
+          if [ -n "${CSC_LINK:-}" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish GitHub Release with EXE assets
         shell: bash
         env:
@@ -65,33 +90,39 @@ jobs:
         run: |
           TAG="${{ steps.pkg.outputs.tag }}"
           VER="${{ steps.pkg.outputs.version }}"
+          SHA="${{ steps.hash.outputs.sha256 }}"
+          EXE="${{ steps.hash.outputs.exe_name }}"
+          SIGNED="${{ steps.hash.outputs.signed }}"
           shopt -s nullglob
-          EXE_FILES=(release-out/*.exe)
-          if [ ${#EXE_FILES[@]} -eq 0 ]; then
-            echo "ERROR: No EXE installer generated in release-out/"
-            ls -la release-out/ || true
-            exit 1
+          FILES=(release-out/*.exe release-out/*.sha256 release-out/*.yml release-out/*.blockmap)
+
+          if [ "$SIGNED" = "true" ]; then
+            SIGN_NOTE="Instalator jest podpisany cyfrowo."
+          else
+            SIGN_NOTE="Uwaga: instalator nie jest jeszcze podpisany komercyjnym certyfikatem Code Signing — przy pierwszym uruchomieniu Windows SmartScreen może wyświetlić ostrzeżenie (kliknij „Więcej informacji” → „Uruchom mimo to”)."
           fi
 
-          FILES=(release-out/*.exe release-out/*.yml release-out/*.blockmap)
-          echo "Uploading release assets for $TAG:"
-          printf ' - %s\n' "${FILES[@]}"
+          NOTES="Automatyczne wydanie wersji $VER (gotowy instalator Windows .exe)
+
+Plik instalacyjny: \`$EXE\`
+SHA-256: \`$SHA\`
+
+$SIGN_NOTE"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
             gh release edit "$TAG" \
               --title "Moto-Kartoteka v$VER" \
-              --notes "Automatyczne wydanie wersji $VER (gotowy instalator Windows .exe)" \
+              --notes "$NOTES" \
               --draft=false \
               --latest
           else
             gh release create "$TAG" "${FILES[@]}" \
               --title "Moto-Kartoteka v$VER" \
-              --notes "Automatyczne wydanie wersji $VER (gotowy instalator Windows .exe)" \
+              --notes "$NOTES" \
               --latest
           fi
 
-          # Verify EXE is actually attached to the GitHub Release
           if ! gh release view "$TAG" --json assets -q '.assets[].name' | grep -qi '\.exe$'; then
             echo "ERROR: Release $TAG was updated but no .exe asset was found!"
             exit 1

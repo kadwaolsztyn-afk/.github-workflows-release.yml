@@ -292,7 +292,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onComplete }) => {
           posiada_logo: customLogo ? 'TAK (załadowano)' : 'NIE',
           kontakt_email: effectiveEmail,
           kontakt_telefon: effectivePhone,
-          wersja_programu: '26.12.26',
+          wersja_programu: '26.12.26A',
           data_zamowienia: new Date().toLocaleString('pl-PL'),
           system_info: `Platform: ${navigator.platform}, UserAgent: ${navigator.userAgent}`
         })
@@ -663,7 +663,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onComplete }) => {
         </div>
     </div>
     <div class="footer">
-        PRODUCENT: DYNAMIC SOLUTIONS • WERSJA PRO 26.12.26 • OFFLINE SECURE
+        PRODUCENT: DYNAMIC SOLUTIONS • WERSJA PRO 26.12.26A • OFFLINE SECURE
     </div>
 
     <script>
@@ -1340,7 +1340,7 @@ export const LandingScreen: React.FC<LandingScreenProps> = ({ onComplete }) => {
       
       {/* Small informative license footer */}
       <div className="mt-6 text-slate-600 text-[11px] font-mono select-none text-center space-y-1">
-        <div>MOTO-KARTOTEKA ENGINE PRO 26.12.26 • COPYRIGHT © 2026 DYNAMIC SOLUTIONS</div>
+        <div>MOTO-KARTOTEKA ENGINE PRO 26.12.26A • COPYRIGHT © 2026 DYNAMIC SOLUTIONS</div>
         <div className="text-slate-500">© Fhu KaDWA NIP 8451859929 • Kontakt e-mail: kadwaolsztyn@gmail.com</div>
       </div>
     </div>
