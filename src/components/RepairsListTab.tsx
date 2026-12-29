@@ -1200,71 +1200,7 @@ export default function RepairsListTab({
 
               {addActiveSubTab === 'przyjecie' ? (
                 <div className="space-y-4 animate-fade-in">
-                  {/* Format & Order Date */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                        Typ formatu naprawy *
-                      </label>
-                      <select
-                        value={numberFormat}
-                        onChange={(e) => {
-                          const fmt = e.target.value;
-                          setNumberFormat(fmt);
-                          localStorage.setItem('moto_setting_repair_number_format', fmt);
-
-                          setRepairItems(prev => {
-                            if (prev.length === 0) return prev;
-                            const updatedList: DraftRepairItem[] = [];
-                            const occupied: string[] = [];
-
-                            prev.forEach((item, idx) => {
-                              let convertedNum = '';
-                              if (idx === 0) {
-                                const currentSeq = extractSeqFromNumber(item.repairNumber, fmt);
-                                convertedNum = currentSeq !== null
-                                  ? formatRepairNumberWithSeq(currentSeq, fmt)
-                                  : generateNextRepairNumber(fmt);
-                              } else {
-                                convertedNum = computeNextNumberAfter(updatedList[idx - 1].repairNumber, fmt, occupied);
-                              }
-                              occupied.push(convertedNum);
-                              updatedList.push({ ...item, repairNumber: convertedNum });
-                            });
-
-                            return updatedList;
-                          });
-                        }}
-                        className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-700 focus:border-amber-700 text-sm font-semibold text-slate-800 bg-white"
-                      >
-                        <option value="ROKMIESIACKOMPAKT">{String(new Date().getFullYear()).slice(-2)}{new Date().getMonth() + 1}01 (Np. {String(new Date().getFullYear()).slice(-2)}{new Date().getMonth() + 1}01 - Kompaktowy) [Domyślny]</option>
-                        <option value="NPR/NUMER/ROK">NPR/0001/{new Date().getFullYear()} (Standardowy)</option>
-                        <option value="NUMER/ROK">0001/{new Date().getFullYear()}</option>
-                        <option value="NUMER/MIESIAC/ROK">0001/{String(new Date().getMonth() + 1).padStart(2, '0')}/{new Date().getFullYear()}</option>
-                        <option value="NPR/ROK/NUMER">NPR/{new Date().getFullYear()}/0001</option>
-                        <option value="MOTO/ROK/NUMER">MOTO/{new Date().getFullYear()}/0001</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                        Data i godzina zlecenia *
-                      </label>
-                      <input
-                        type="datetime-local"
-                        required
-                        value={repairDate}
-                        onChange={(e) => {
-                          setRepairDate(e.target.value);
-                          setAddFormError('');
-                        }}
-                        className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-700 focus:border-amber-700 text-sm font-semibold text-slate-800"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Shared Client Info Box */}
+                  {/* Shared Client & Date Info Box */}
                   <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-extrabold text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
@@ -1307,23 +1243,42 @@ export default function RepairsListTab({
                       </div>
                     </div>
 
-                    {/* Shipping Address */}
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-                        <MapPin className="w-3.5 h-3.5 text-slate-500" />
-                        Adres wysyłki *
-                      </label>
-                      <textarea
-                        rows={2}
-                        required
-                        placeholder="Wpisz pełny adres do wysyłki (ulica, kod pocztowy, miasto)..."
-                        value={shippingAddress}
-                        onChange={(e) => {
-                          setShippingAddress(e.target.value);
-                          setAddFormError('');
-                        }}
-                        className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-700 focus:border-amber-700 text-sm font-semibold text-slate-800 placeholder-slate-400 bg-white"
-                      />
+                    {/* Shipping Address & Order Date */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1 flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-slate-500" />
+                          Adres wysyłki *
+                        </label>
+                        <textarea
+                          rows={2}
+                          required
+                          placeholder="Wpisz pełny adres do wysyłki (ulica, kod pocztowy, miasto)..."
+                          value={shippingAddress}
+                          onChange={(e) => {
+                            setShippingAddress(e.target.value);
+                            setAddFormError('');
+                          }}
+                          className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-700 focus:border-amber-700 text-sm font-semibold text-slate-800 placeholder-slate-400 bg-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1 flex items-center gap-1.5">
+                          <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                          Data i godzina zlecenia *
+                        </label>
+                        <input
+                          type="datetime-local"
+                          required
+                          value={repairDate}
+                          onChange={(e) => {
+                            setRepairDate(e.target.value);
+                            setAddFormError('');
+                          }}
+                          className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-700 focus:border-amber-700 text-sm font-semibold text-slate-800 bg-white"
+                        />
+                      </div>
                     </div>
                   </div>
 
@@ -1451,6 +1406,51 @@ export default function RepairsListTab({
                         </div>
                       </div>
                     ))}
+                  </div>
+
+                  {/* Repair Number Format moved to bottom of modal */}
+                  <div className="pt-2 border-t border-slate-100">
+                    <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                      Typ formatu naprawy *
+                    </label>
+                    <select
+                      value={numberFormat}
+                      onChange={(e) => {
+                        const fmt = e.target.value;
+                        setNumberFormat(fmt);
+                        localStorage.setItem('moto_setting_repair_number_format', fmt);
+
+                        setRepairItems(prev => {
+                          if (prev.length === 0) return prev;
+                          const updatedList: DraftRepairItem[] = [];
+                          const occupied: string[] = [];
+
+                          prev.forEach((item, idx) => {
+                            let convertedNum = '';
+                            if (idx === 0) {
+                              const currentSeq = extractSeqFromNumber(item.repairNumber, fmt);
+                              convertedNum = currentSeq !== null
+                                ? formatRepairNumberWithSeq(currentSeq, fmt)
+                                : generateNextRepairNumber(fmt);
+                            } else {
+                              convertedNum = computeNextNumberAfter(updatedList[idx - 1].repairNumber, fmt, occupied);
+                            }
+                            occupied.push(convertedNum);
+                            updatedList.push({ ...item, repairNumber: convertedNum });
+                          });
+
+                          return updatedList;
+                        });
+                      }}
+                      className="w-full px-3 py-2.5 border border-slate-200 rounded-xl focus:outline-hidden focus:ring-2 focus:ring-amber-700 focus:border-amber-700 text-sm font-semibold text-slate-800 bg-slate-50"
+                    >
+                      <option value="ROKMIESIACKOMPAKT">{String(new Date().getFullYear()).slice(-2)}{new Date().getMonth() + 1}01 (Np. {String(new Date().getFullYear()).slice(-2)}{new Date().getMonth() + 1}01 - Kompaktowy) [Domyślny]</option>
+                      <option value="NPR/NUMER/ROK">NPR/0001/{new Date().getFullYear()} (Standardowy)</option>
+                      <option value="NUMER/ROK">0001/{new Date().getFullYear()}</option>
+                      <option value="NUMER/MIESIAC/ROK">0001/{String(new Date().getMonth() + 1).padStart(2, '0')}/{new Date().getFullYear()}</option>
+                      <option value="NPR/ROK/NUMER">NPR/{new Date().getFullYear()}/0001</option>
+                      <option value="MOTO/ROK/NUMER">MOTO/{new Date().getFullYear()}/0001</option>
+                    </select>
                   </div>
                 </div>
               ) : (
