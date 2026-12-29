@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, net, screen } = require('electron');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -6,6 +6,52 @@ const fs = require('fs');
 let mainWindow;
 let isQuitting = false;
 let activeUpdateCheckPromise = null;
+
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      if (!mainWindow.isVisible()) mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
+function getValidatedWindowBounds(savedState) {
+  const defaultWidth = 1280;
+  const defaultHeight = 800;
+  let width = Number(savedState?.width) >= 600 ? Number(savedState.width) : defaultWidth;
+  let height = Number(savedState?.height) >= 450 ? Number(savedState.height) : defaultHeight;
+  let x = typeof savedState?.x === 'number' && Number.isFinite(savedState.x) ? savedState.x : undefined;
+  let y = typeof savedState?.y === 'number' && Number.isFinite(savedState.y) ? savedState.y : undefined;
+
+  if (x !== undefined && y !== undefined) {
+    try {
+      const displays = screen.getAllDisplays();
+      const isVisibleOnAnyDisplay = displays.some((display) => {
+        const area = display.workArea;
+        return (
+          x < area.x + area.width - 100 &&
+          x + width > area.x + 100 &&
+          y < area.y + area.height - 80 &&
+          y + height > area.y + 80
+        );
+      });
+      if (!isVisibleOnAnyDisplay || x <= -10000 || y <= -10000) {
+        x = undefined;
+        y = undefined;
+      }
+    } catch {
+      x = undefined;
+      y = undefined;
+    }
+  }
+
+  return { x, y, width, height };
+}
 
 function createWindow() {
   let windowState = { width: 1280, height: 800, isMaximized: true };
@@ -19,45 +65,67 @@ function createWindow() {
     console.error('Error loading window state:', err);
   }
 
-  let { x, y, width, height, isMaximized } = windowState;
-  
-  width = width || 1280;
-  height = height || 800;
+  const { x, y, width, height } = getValidatedWindowBounds(windowState);
+  const isMaximized = windowState.isMaximized !== false;
+
+  const iconPath = path.join(__dirname, process.platform === 'win32' ? 'dist/icon.ico' : 'dist/icon.png');
 
   const win = new BrowserWindow({
-    width: width,
-    height: height,
-    x: x,
-    y: y,
+    width,
+    height,
+    x,
+    y,
+    minWidth: 900,
+    minHeight: 600,
     title: "Moto-Kartoteka",
     backgroundColor: '#020617',
     frame: false,
     show: false,
-    icon: path.join(__dirname, process.platform === 'win32' ? 'dist/icon.ico' : 'dist/icon.png'),
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
-      preload: path.join(__dirname, 'preload.js')
+      preload: path.join(__dirname, 'preload.cjs')
     }
   });
 
   mainWindow = win;
 
-  win.once('ready-to-show', () => {
-    win.maximize();
+  let windowShown = false;
+  const revealWindow = () => {
+    if (windowShown || win.isDestroyed()) return;
+    windowShown = true;
     win.show();
-  });
+    if (isMaximized) {
+      win.maximize();
+    }
+    win.focus();
+  };
 
-  if (isMaximized !== false) {
-    win.maximize();
-  }
+  win.once('ready-to-show', revealWindow);
+  const fallbackShowTimer = setTimeout(revealWindow, 3000);
+  win.once('closed', () => clearTimeout(fallbackShowTimer));
+
+  win.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
+    console.error('Błąd ładowania interfejsu aplikacji:', errorCode, errorDescription, validatedURL);
+    revealWindow();
+    if (errorCode !== -3) {
+      dialog.showErrorBox(
+        'Błąd uruchamiania Moto-Kartoteka',
+        `Nie udało się załadować interfejsu programu (${errorDescription}).\nSpróbuj ponownie zainstalować aplikację najnowszym instalatorem.`
+      );
+    }
+  });
 
   const saveState = () => {
     try {
+      if (win.isDestroyed() || win.isMinimized()) return;
       const currentIsMaximized = win.isMaximized();
       let bounds = {};
       if (!currentIsMaximized) {
-        bounds = win.getBounds();
+        const b = win.getBounds();
+        if (b.x <= -10000 || b.y <= -10000 || b.width < 400 || b.height < 300) return;
+        bounds = b;
       } else {
         bounds = {
           width: windowState.width || 1280,
@@ -472,6 +540,7 @@ ipcMain.handle('send-email', async (event, payload) => {
 });
 
 app.whenReady().then(() => {
+  if (!gotTheLock) return;
   // Set correct app version programmatically so autoUpdater can use it properly
   try {
     const appVer = app.getVersion();
