@@ -324,13 +324,13 @@ export default function App() {
   // Program Update State (GitHub Integration)
   const [appVersion, setAppVersion] = useState(() => {
     if (typeof window !== 'undefined' && window.electronAPI?.getAppVersion) {
-      return '26.12.26A';
+      return '26.12.27';
     }
     const saved = localStorage.getItem('moto_app_version');
     const cleanedSaved = cleanVersionString(saved || '');
-    if (!cleanedSaved || isVersionNewerGlobal('26.12.26A', cleanedSaved)) {
-      localStorage.setItem('moto_app_version', '26.12.26A');
-      return '26.12.26A';
+    if (!cleanedSaved || isVersionNewerGlobal('26.12.27', cleanedSaved)) {
+      localStorage.setItem('moto_app_version', '26.12.27');
+      return '26.12.27';
     }
     return cleanedSaved;
   });

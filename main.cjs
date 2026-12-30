@@ -552,15 +552,15 @@ app.whenReady().then(() => {
           app.setVersion(pkg.version);
           console.log(`Programmatically configured Electron app version to match package.json: ${pkg.version}`);
         } else {
-          app.setVersion('26.12.26A');
+          app.setVersion('26.12.27');
         }
       } else {
-        app.setVersion('26.12.26A');
+        app.setVersion('26.12.27');
       }
     }
   } catch (err) {
     console.error('Error during programmatically setting app version:', err);
-    try { app.setVersion('26.12.26A'); } catch (e) {}
+    try { app.setVersion('26.12.27'); } catch (e) {}
   }
 
   createWindow();
@@ -605,7 +605,7 @@ function getCurrentAppVersion() {
       if (cleaned && cleaned !== '0.0.0' && cleaned !== '1.0.0') return cleaned;
     }
   } catch (e) {}
-  return '26.12.26A';
+  return '26.12.27';
 }
 
 function parseVersionParts(v) {
@@ -988,12 +988,12 @@ async function downloadAndInstallDirectly(downloadUrl, version, fileName) {
     }
 
     if (!downloadUrl) {
-      const ver = version || getCurrentAppVersion() || '26.12.26A';
+      const ver = version || getCurrentAppVersion() || '26.12.27';
       downloadUrl = `https://github.com/${repoOwner}/${repoName}/releases/download/v${ver}/Moto-Kartoteka-Setup-${ver}.exe`;
     }
 
     // Używamy unikalnej nazwy pliku z czasem Unix (Timestamp), aby uniknąć nakładania i blokowania plików w %TEMP% (EBUSY / EPERM)
-    const cleanVer = (version || getCurrentAppVersion() || '26.12.26A').replace(/[^a-zA-Z0-9.-]/g, '_');
+    const cleanVer = (version || getCurrentAppVersion() || '26.12.27').replace(/[^a-zA-Z0-9.-]/g, '_');
     const outputName = `Moto-Kartoteka_Setup_v${cleanVer}_${Date.now()}.exe`;
     const tempDir = app.getPath('temp');
     const targetPath = path.join(tempDir, outputName);

@@ -525,7 +525,7 @@ Zwróć wynik jako poprawny obiekt JSON o schemacie:
     } catch (err) {
       console.error("Error reading package.json version:", err);
     }
-    return "26.12.26A";
+    return "26.12.27";
   }
 
   function parseVersionParts(v: string) {
