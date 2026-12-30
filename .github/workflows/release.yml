@@ -102,24 +102,26 @@ jobs:
             SIGN_NOTE="Uwaga: instalator nie jest jeszcze podpisany komercyjnym certyfikatem Code Signing — przy pierwszym uruchomieniu Windows SmartScreen może wyświetlić ostrzeżenie (kliknij „Więcej informacji” → „Uruchom mimo to”)."
           fi
 
-          NOTES="Automatyczne wydanie wersji $VER (gotowy instalator Windows .exe)
-
-Plik instalacyjny: \`$EXE\`
-SHA-256: \`$SHA\`
-
-$SIGN_NOTE"
+          {
+            echo "Automatyczne wydanie wersji $VER (gotowy instalator Windows .exe)"
+            echo ""
+            echo "Plik instalacyjny: \`$EXE\`"
+            echo "SHA-256: \`$SHA\`"
+            echo ""
+            echo "$SIGN_NOTE"
+          } > release-notes.txt
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
             gh release edit "$TAG" \
               --title "Moto-Kartoteka v$VER" \
-              --notes "$NOTES" \
+              --notes-file release-notes.txt \
               --draft=false \
               --latest
           else
             gh release create "$TAG" "${FILES[@]}" \
               --title "Moto-Kartoteka v$VER" \
-              --notes "$NOTES" \
+              --notes-file release-notes.txt \
               --latest
           fi
 
